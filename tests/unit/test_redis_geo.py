@@ -25,6 +25,7 @@ from app.redis_client.geo import (
     get_rider_last_seen,
     get_rider_location,
     remove_rider_location,
+    restore_rider_location_if_matches,
     update_rider_location,
 )
 
@@ -214,6 +215,67 @@ class TestRedisGeoUnit(unittest.IsolatedAsyncioTestCase):
         pipe_empty = _mock_pipeline(execute_return=(0, 0))
         client.pipeline = MagicMock(return_value=pipe_empty)
         self.assertFalse(await remove_rider_location(client, "r-missing"))
+
+    async def test_restore_rider_location_if_matches_modes_and_validation(self) -> None:
+        client = MagicMock()
+        client.eval = AsyncMock(return_value=1)
+        restored = await restore_rider_location_if_matches(
+            client,
+            "r-1",
+            expected_timestamp=1735000002.0,
+            prev_lat=12.9716,
+            prev_lng=77.5946,
+            prev_timestamp=1735000001.5,
+        )
+        self.assertTrue(restored)
+        self.assertEqual(client.eval.await_args.args[1], 2)
+        self.assertEqual(client.eval.await_args.args[2], RIDERS_GEO_KEY)
+        self.assertEqual(client.eval.await_args.args[3], RIDERS_LAST_SEEN_KEY)
+        self.assertEqual(
+            client.eval.await_args.args[4:],
+            ("r-1", "1735000002.000000", "restore", "77.5946", "12.9716", "1735000001.500000"),
+        )
+
+        # Remove mode when no previous snapshot exists.
+        client.eval = AsyncMock(return_value=1)
+        removed = await restore_rider_location_if_matches(
+            client, "r-1", expected_timestamp=1735000002.0
+        )
+        self.assertTrue(removed)
+        self.assertEqual(
+            client.eval.await_args.args[4:],
+            ("r-1", "1735000002.000000", "remove"),
+        )
+
+        # Mismatch (Lua returns 0) leaves newer heartbeat untouched.
+        client.eval = AsyncMock(return_value=0)
+        self.assertFalse(
+            await restore_rider_location_if_matches(
+                client, "r-1", expected_timestamp=1735000002.0
+            )
+        )
+
+        # Partial prev_* arguments rejected before touching Redis.
+        with self.assertRaises(ValueError):
+            await restore_rider_location_if_matches(
+                client,
+                "r-1",
+                expected_timestamp=1735000002.0,
+                prev_lat=12.9716,
+                prev_lng=None,
+                prev_timestamp=1735000001.0,
+            )
+
+        # Redis errors wrapped safely without exposing credentials.
+        client.eval = AsyncMock(
+            side_effect=RedisConnectionError("redis://:secretpw@redis:6379 down")
+        )
+        with self.assertRaises(RedisUnavailableError) as ctx:
+            await restore_rider_location_if_matches(
+                client, "r-1", expected_timestamp=1735000002.0
+            )
+        self.assertNotIn("secretpw", str(ctx.exception))
+        self.assertIsNone(ctx.exception.__cause__)
 
     async def test_redis_errors_wrapped_without_exposing_credentials(self) -> None:
         pipe = _mock_pipeline(

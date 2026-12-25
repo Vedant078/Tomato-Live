@@ -21,6 +21,24 @@ logger = logging.getLogger(__name__)
 RIDERS_GEO_KEY = "tomato:riders:locations"
 RIDERS_LAST_SEEN_KEY = "tomato:riders:last_seen"
 
+# Atomic compare-and-restore Lua script: only reverts a rider's location if Redis still
+# holds the exact heartbeat timestamp written by the failed request. Prevents a late
+# rollback compensation from overwriting a newer successful heartbeat.
+_CONDITIONAL_RESTORE_LUA = """
+local current = redis.call('HGET', KEYS[2], ARGV[1])
+if current ~= ARGV[2] then
+    return 0
+end
+if ARGV[3] == 'restore' then
+    redis.call('GEOADD', KEYS[1], ARGV[4], ARGV[5], ARGV[1])
+    redis.call('HSET', KEYS[2], ARGV[1], ARGV[6])
+else
+    redis.call('ZREM', KEYS[1], ARGV[1])
+    redis.call('HDEL', KEYS[2], ARGV[1])
+end
+return 1
+"""
+
 # Redis GEO uses Web Mercator (EPSG:3857), which bounds latitude to ~[-85.05112878, 85.05112878].
 _MIN_LAT = -85.05112878
 _MAX_LAT = 85.05112878
@@ -113,6 +131,10 @@ def _normalize_timestamp(timestamp: float | int | datetime | None) -> float:
     return ts_val
 
 
+def _format_timestamp(ts_val: float) -> str:
+    return f"{ts_val:.6f}"
+
+
 def _raise_redis_error(operation: str, exc: Exception) -> None:
     logger.error(
         "Redis GEO operation failed",
@@ -138,7 +160,7 @@ async def update_rider_location(
         # Redis GEO stores coordinates in (longitude, latitude) order.
         async with client.pipeline(transaction=True) as pipe:
             pipe.geoadd(RIDERS_GEO_KEY, [lng_val, lat_val, member])
-            pipe.hset(RIDERS_LAST_SEEN_KEY, member, f"{ts_val:.6f}")
+            pipe.hset(RIDERS_LAST_SEEN_KEY, member, _format_timestamp(ts_val))
             await pipe.execute()
     except (RedisError, OSError) as exc:
         _raise_redis_error("update_rider_location", exc)
@@ -243,3 +265,48 @@ async def remove_rider_location(
         _raise_redis_error("remove_rider_location", exc)
 
     return bool(geo_removed or last_seen_removed)
+
+
+async def restore_rider_location_if_matches(
+    client: Redis,
+    rider_id: uuid.UUID | str,
+    expected_timestamp: float | int | datetime,
+    *,
+    prev_lat: float | None = None,
+    prev_lng: float | None = None,
+    prev_timestamp: float | int | datetime | None = None,
+) -> bool:
+    """Atomically restore or remove a rider's Redis location iff last_seen matches.
+
+    Returns True if Redis matched `expected_timestamp` and applied the revert, or False
+    if a newer/different heartbeat is currently stored (leaving it untouched).
+    """
+    member = _normalize_rider_id(rider_id)
+    expected_ts_str = _format_timestamp(_normalize_timestamp(expected_timestamp))
+
+    prev_values = (prev_lat, prev_lng, prev_timestamp)
+    if all(v is None for v in prev_values):
+        args: list[str] = [member, expected_ts_str, "remove"]
+    elif all(v is not None for v in prev_values):
+        assert prev_lat is not None and prev_lng is not None and prev_timestamp is not None
+        lat_val, lng_val = validate_coordinates(prev_lat, prev_lng)
+        prev_ts_str = _format_timestamp(_normalize_timestamp(prev_timestamp))
+        args = [member, expected_ts_str, "restore", str(lng_val), str(lat_val), prev_ts_str]
+    else:
+        raise ValueError(
+            "prev_lat, prev_lng, and prev_timestamp must either all be provided or all be None"
+        )
+
+    try:
+        raw_result = client.eval(
+            _CONDITIONAL_RESTORE_LUA,
+            2,
+            RIDERS_GEO_KEY,
+            RIDERS_LAST_SEEN_KEY,
+            *args,
+        )
+        applied = await raw_result if isinstance(raw_result, Awaitable) else raw_result
+    except (RedisError, OSError) as exc:
+        _raise_redis_error("restore_rider_location_if_matches", exc)
+
+    return bool(applied)
