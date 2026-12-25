@@ -14,6 +14,7 @@ from app.core.logging import ASGIApp, RequestIDMiddleware, configure_logging
 from app.db.session import engine
 from app.modules.eval.router import router as eval_router
 from app.modules.health.router import router as health_router
+from app.modules.orders.router import router as orders_router
 from app.redis_client.client import close_redis_client
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,7 @@ def create_app() -> FastAPI:
     register_exception_handlers(fastapi_app)
     fastapi_app.include_router(health_router)
     fastapi_app.include_router(eval_router)
+    fastapi_app.include_router(orders_router)
     return fastapi_app
 
 
