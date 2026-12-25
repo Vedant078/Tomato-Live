@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -11,12 +12,17 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import require_roles
+from app.core.dependencies import get_current_user, require_roles
 from app.core.exceptions import AppException, ValidationError
 from app.core.security import AuthenticatedUser, UserRole
 from app.db.session import get_db_session
-from app.modules.orders.schemas import CreateOrderRequest, OrderResponse
-from app.modules.orders.service import create_order
+from app.modules.orders.schemas import (
+    CreateOrderRequest,
+    OrderDetailResponse,
+    OrderResponse,
+    UpdateOrderStatusRequest,
+)
+from app.modules.orders.service import create_order, get_order_by_id, transition_order_status
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -111,3 +117,31 @@ async def post_order(
         idempotency_key=key,
     )
     return JSONResponse(status_code=status_code, content=response_body)
+
+
+@router.get("/{order_id}", response_model=OrderDetailResponse)
+async def get_order(
+    order_id: uuid.UUID,
+    actor: AuthenticatedUser = Depends(get_current_user),  # noqa: B008
+    session: AsyncSession = Depends(get_db_session),  # noqa: B008
+) -> OrderDetailResponse:
+    """Retrieve a single order if the caller is authorized to view it."""
+    data = await get_order_by_id(session=session, actor=actor, order_id=order_id)
+    return OrderDetailResponse.model_validate(data)
+
+
+@router.post("/{order_id}/status", response_model=OrderDetailResponse)
+async def post_order_status(
+    order_id: uuid.UUID,
+    payload: UpdateOrderStatusRequest,
+    actor: AuthenticatedUser = Depends(get_current_user),  # noqa: B008
+    session: AsyncSession = Depends(get_db_session),  # noqa: B008
+) -> OrderDetailResponse:
+    """Transition an order's lifecycle status atomically under role and payment checks."""
+    data = await transition_order_status(
+        session=session,
+        actor=actor,
+        order_id=order_id,
+        payload=payload,
+    )
+    return OrderDetailResponse.model_validate(data)

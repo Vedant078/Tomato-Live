@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.db.models import OrderStatus
 from app.redis_client.geo import validate_coordinates
 
 MONEY_QUANT = Decimal("0.01")
@@ -153,3 +154,34 @@ class OrderResponse(BaseModel):
     delivery_location: LocationPayload
     eta_seconds: int | None = None
     created_at: str
+
+
+class OrderDetailResponse(OrderResponse):
+    """Extended order representation returned by GET /api/orders/{id} and status transitions."""
+
+    delay_reason: str | None = None
+    cancel_reason: str | None = None
+    paid_at: str | None = None
+    accepted_at: str | None = None
+    ready_at: str | None = None
+    picked_up_at: str | None = None
+    delivered_at: str | None = None
+    cancelled_at: str | None = None
+    updated_at: str | None = None
+
+
+class UpdateOrderStatusRequest(BaseModel):
+    """Strict input contract for POST /api/orders/{order_id}/status."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: OrderStatus
+    reason: str | None = Field(default=None, max_length=500)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _normalize_reason(cls, value: object) -> object:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
