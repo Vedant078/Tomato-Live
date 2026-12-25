@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.core.error_handlers import register_exception_handlers
 from app.core.logging import ASGIApp, RequestIDMiddleware, configure_logging
 from app.db.session import engine
+from app.modules.eval.router import router as eval_router
 from app.modules.health.router import router as health_router
 from app.redis_client.client import close_redis_client
 
@@ -57,6 +58,7 @@ def create_app() -> FastAPI:
     )
     register_exception_handlers(fastapi_app)
     fastapi_app.include_router(health_router)
+    fastapi_app.include_router(eval_router)
     return fastapi_app
 
 
