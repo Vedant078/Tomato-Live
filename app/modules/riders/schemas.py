@@ -48,3 +48,46 @@ class RiderLocationResponse(BaseModel):
     is_online: bool
     last_seen_at: str
     offline_threshold_seconds: int
+
+
+class OfferLocationPayload(BaseModel):
+    """Coordinate pair included in rider offer summaries."""
+
+    lat: float
+    lng: float
+
+
+class RiderOfferItem(BaseModel):
+    """Actionable pending dispatch offer returned to the owning rider or admin."""
+
+    offer_id: str
+    order_id: str
+    status: str
+    attempt_number: int
+    distance_km: float
+    created_at: str
+    expires_at: str
+    restaurant_id: str
+    pickup_location: OfferLocationPayload
+    delivery_location: OfferLocationPayload
+    order_total: str
+
+
+class RiderOffersResponse(BaseModel):
+    """Evaluation-compatible response for GET /api/riders/{rider_id}/offers."""
+
+    offers: list[RiderOfferItem]
+
+
+class AcceptOfferResponse(BaseModel):
+    """Response returned after successfully accepting a dispatch offer (or replay)."""
+
+    offer_id: str
+    order_id: str
+    rider_id: str
+    offer_status: str
+    order_status: str
+    responded_at: str
+    active_order_count: int
+    capacity: int
+    idempotent_replay: bool = False

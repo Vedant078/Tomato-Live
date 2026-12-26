@@ -1,4 +1,4 @@
-"""Rider API routes (M4: location heartbeat updates)."""
+"""Rider API routes (M4 location heartbeat & M6 offer retrieval/acceptance)."""
 
 from __future__ import annotations
 
@@ -11,8 +11,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.dependencies import require_roles
 from app.core.security import AuthenticatedUser, UserRole
 from app.db.session import get_db_session
-from app.modules.riders.schemas import RiderLocationResponse, RiderLocationUpdateRequest
-from app.modules.riders.service import update_rider_heartbeat
+from app.modules.riders.schemas import (
+    AcceptOfferResponse,
+    RiderLocationResponse,
+    RiderLocationUpdateRequest,
+    RiderOffersResponse,
+)
+from app.modules.riders.service import (
+    accept_rider_offer,
+    list_rider_offers,
+    update_rider_heartbeat,
+)
 from app.redis_client.client import get_redis_client
 
 router = APIRouter(prefix="/api/riders", tags=["riders"])
@@ -35,4 +44,34 @@ async def post_rider_location(
         actor=actor,
         rider_id=rider_id,
         payload=payload,
+    )
+
+
+@router.get("/{rider_id}/offers", response_model=RiderOffersResponse)
+async def get_rider_offers(
+    rider_id: uuid.UUID,
+    actor: AuthenticatedUser = Depends(  # noqa: B008
+        require_roles(UserRole.RIDER, UserRole.ADMIN)  # noqa: B008
+    ),
+    session: AsyncSession = Depends(get_db_session),  # noqa: B008
+) -> RiderOffersResponse:
+    """List pending, unexpired dispatch offers for a rider (earliest-expiring first)."""
+    return await list_rider_offers(session=session, actor=actor, rider_id=rider_id)
+
+
+@router.post("/{rider_id}/offers/{offer_id}/accept", response_model=AcceptOfferResponse)
+async def post_accept_rider_offer(
+    rider_id: uuid.UUID,
+    offer_id: uuid.UUID,
+    actor: AuthenticatedUser = Depends(  # noqa: B008
+        require_roles(UserRole.RIDER, UserRole.ADMIN)  # noqa: B008
+    ),
+    session: AsyncSession = Depends(get_db_session),  # noqa: B008
+) -> AcceptOfferResponse:
+    """Atomically accept a dispatch offer and assign its order to the rider."""
+    return await accept_rider_offer(
+        session=session,
+        actor=actor,
+        rider_id=rider_id,
+        offer_id=offer_id,
     )
