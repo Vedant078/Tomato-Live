@@ -1,0 +1,1 @@
+"""AI support module (M8: grounded tool-calling assistant, delay classifier, fallback)."""

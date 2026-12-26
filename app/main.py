@@ -17,6 +17,7 @@ from app.modules.health.router import router as health_router
 from app.modules.orders.router import router as orders_router
 from app.modules.payments.router import router as payments_router
 from app.modules.riders.router import router as riders_router
+from app.modules.support.router import router as support_router
 from app.redis_client.client import close_redis_client
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,7 @@ def create_app() -> FastAPI:
     fastapi_app.include_router(orders_router)
     fastapi_app.include_router(payments_router)
     fastapi_app.include_router(riders_router)
+    fastapi_app.include_router(support_router)
     return fastapi_app
 
 
