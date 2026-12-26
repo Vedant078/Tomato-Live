@@ -42,6 +42,9 @@ def _mock_pipeline(execute_return: object = (1, 1), execute_side_effect: Excepti
 
 
 class TestRedisClientLifecycle(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        redis_client_mod._redis_client = None
+
     async def asyncTearDown(self) -> None:
         redis_client_mod._redis_client = None
 

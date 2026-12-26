@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import require_roles
 from app.core.security import AuthenticatedUser, UserRole
 from app.db.session import get_db_session
+from app.modules.orders.tracking import try_resolve_redis_client
 from app.modules.riders.schemas import (
     AcceptOfferResponse,
     RiderLocationResponse,
@@ -63,15 +64,18 @@ async def get_rider_offers(
 async def post_accept_rider_offer(
     rider_id: uuid.UUID,
     offer_id: uuid.UUID,
+    request: Request,
     actor: AuthenticatedUser = Depends(  # noqa: B008
         require_roles(UserRole.RIDER, UserRole.ADMIN)  # noqa: B008
     ),
     session: AsyncSession = Depends(get_db_session),  # noqa: B008
 ) -> AcceptOfferResponse:
     """Atomically accept a dispatch offer and assign its order to the rider."""
+    redis_client = try_resolve_redis_client(request, get_redis_client)
     return await accept_rider_offer(
         session=session,
         actor=actor,
         rider_id=rider_id,
         offer_id=offer_id,
+        redis_client=redis_client,
     )

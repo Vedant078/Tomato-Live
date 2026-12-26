@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,6 +49,7 @@ from app.modules.orders.schemas import (
     format_decimal,
 )
 from app.modules.orders.state_machine import get_allowed_roles, is_terminal_status
+from app.modules.orders.tracking import publish_tracking_event
 
 logger = logging.getLogger(__name__)
 
@@ -304,6 +306,8 @@ async def transition_order_status(
     actor: AuthenticatedUser,
     order_id: uuid.UUID,
     payload: UpdateOrderStatusRequest,
+    *,
+    redis_client: Redis | None = None,
 ) -> dict[str, Any]:
     """Validate and apply an order state transition atomically under strict lock ordering.
 
@@ -427,6 +431,8 @@ async def transition_order_status(
             "to_status": target_status.value,
         },
     )
+    # Publish tracking wake-up hint strictly AFTER commit; failures never affect the order.
+    await publish_tracking_event(redis_client, order_id, "order.updated")
     return response_body
 
 

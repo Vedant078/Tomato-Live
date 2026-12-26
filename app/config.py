@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     rider_offline_threshold_seconds: int = Field(default=60, gt=0)
     run_embedded_worker: bool = False
 
+    # Live SSE tracking (M7)
+    tracking_heartbeat_seconds: float = Field(default=15.0, gt=0)
+    tracking_reconcile_seconds: float = Field(default=5.0, gt=0)
+
     # AI Support (optional; deterministic tool-grounded fallback runs when unset)
     support_llm_provider: Literal["gemini", "openai"] | None = None
     gemini_api_key: SecretStr | None = None

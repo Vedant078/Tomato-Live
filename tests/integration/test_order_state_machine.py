@@ -34,6 +34,7 @@ from app.db.models import (
 )
 from app.db.session import get_db_session
 from app.main import create_app
+from app.redis_client.client import get_redis_client
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
 
@@ -123,6 +124,7 @@ class TestOrderStateMachineIntegration(unittest.IsolatedAsyncioTestCase):
                 yield session
 
         self.app.dependency_overrides[get_db_session] = _override_db
+        self.app.dependency_overrides[get_redis_client] = lambda: None
         transport = httpx.ASGITransport(app=self.app, raise_app_exceptions=False)
         self.client = httpx.AsyncClient(transport=transport, base_url="http://test")
 

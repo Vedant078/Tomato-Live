@@ -24,6 +24,7 @@ from app.db.models import (
     Rider,
 )
 from app.modules.orders.schemas import format_decimal
+from app.modules.orders.tracking import publish_active_orders_location, publish_tracking_event
 from app.modules.riders.availability import is_rider_online
 from app.modules.riders.schemas import (
     AcceptOfferResponse,
@@ -180,6 +181,8 @@ async def update_rider_heartbeat(
         raise
 
     threshold = get_settings().rider_offline_threshold_seconds
+    # Publish post-commit location hints for all active orders assigned to this rider.
+    await publish_active_orders_location(session, redis_client, rider_id)
     return RiderLocationResponse(
         rider_id=str(rider_id),
         lat=lat_val,
@@ -284,6 +287,8 @@ async def accept_rider_offer(
     actor: AuthenticatedUser,
     rider_id: uuid.UUID,
     offer_id: uuid.UUID,
+    *,
+    redis_client: Redis | None = None,
 ) -> AcceptOfferResponse:
     """Atomically accept a dispatch offer and assign the order under strict lock ordering.
 
@@ -498,4 +503,6 @@ async def accept_rider_offer(
             "capacity": response.capacity,
         },
     )
+    # Publish tracking wake-up hint strictly AFTER commit; never fails a committed assignment.
+    await publish_tracking_event(redis_client, order_id, "order.updated")
     return response
